@@ -1,0 +1,73 @@
+rules_version = '2';
+
+// ═══════════════════════════════════════════════════════════════════════
+// FIREBASE STORAGE SECURITY RULES — IIITDMJ Campus App
+// ═══════════════════════════════════════════════════════════════════════
+//
+// !!! IMPORTANT !!!
+// This developer email list MUST exactly match (same emails, lowercase)
+// the `kDeveloperEmails` constant in lib/services.dart and the list in
+// firestore.rules. Update all three together.
+//
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isDeveloper() {
+      return isSignedIn() && request.auth.token.email.lower() in [
+        'kushalrakesh019@gmail.com', // TODO: replace with Kushal's real email
+  'ash.keswani777@gmail.com', // TODO: replace with Ashmit's real email
+  'ashutosh.vrm2005@gmail.com'   // TODO: replace with Ashutosh's real email
+      ];
+    }
+
+    // Cross-service read of the caller's Firestore account doc, used to
+    // check whether they manage a specific club (coordinator/co-coordinator).
+    function myLinkedClubId() {
+      return firestore.get(/databases/(default)/documents/accounts/$(request.auth.uid)).data.linkedClubId;
+    }
+
+    function isClubManager(clubId) {
+      return isSignedIn() && myLinkedClubId() == clubId;
+    }
+
+    // ── Profile photos: profile_photos/{uid}/{fileName} ──────────────
+    match /profile_photos/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && (request.auth.uid == uid || isDeveloper());
+    }
+
+    // ── Club photos: club_photos/{clubId}/{fileName} ─────────────────
+    match /club_photos/{clubId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isDeveloper() || isClubManager(clubId);
+    }
+
+    // ── Professor photos: professor_photos/{profId}/{fileName} ───────
+    match /professor_photos/{profId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isDeveloper();
+    }
+
+    // ── Academic materials (PDFs): academic_materials/{profId}/{fileName}
+    match /academic_materials/{profId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isDeveloper();
+    }
+
+    // ── Forum attachments: forum_attachments/{profId}/{fileName} ─────
+    match /forum_attachments/{profId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isDeveloper();
+    }
+
+    // ── Sophomore profile images: sophomore_profiles/{profileId}/{n}.jpg
+    match /sophomore_profiles/{profileId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isDeveloper();
+    }
+  }
+}

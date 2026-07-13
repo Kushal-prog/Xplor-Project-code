@@ -1,0 +1,133 @@
+rules_version = '2';
+
+// ═══════════════════════════════════════════════════════════════════════
+// FIRESTORE SECURITY RULES — IIITDMJ Campus App
+// ═══════════════════════════════════════════════════════════════════════
+//
+// !!! IMPORTANT !!!
+// The developer email list below MUST exactly match (same emails, all
+// lowercase) the `kDeveloperEmails` constant in lib/services.dart, and
+// the equivalent list in storage.rules. Update all three together.
+//
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helpers ──────────────────────────────────────────────────────
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isDeveloper() {
+      return isSignedIn() && request.auth.token.email.lower() in [
+        'kushalrakesh019@gmail.com',    // TODO: replace with Kushal's real email
+        'ashmitkeswani02@gmail.com',    // TODO: replace with Ashmit's real email
+        'ashutosh.vrm2005@gmail.com'   // TODO: replace with Ashutosh's real email
+      ];
+    }
+
+    function myAccount() {
+      return get(/databases/$(database)/documents/accounts/$(request.auth.uid)).data;
+    }
+
+    function myRole() {
+      return isSignedIn() ? myAccount().role : '';
+    }
+
+    function myLinkedClub() {
+      return isSignedIn() ? myAccount().linkedClubId : null;
+    }
+
+    // Coordinator / Co-Coordinator / Club-account holder managing this club?
+    function managesClub(clubId) {
+      return isSignedIn() &&
+        myRole() in ['coordinator', 'co_coordinator', 'club'] &&
+        myLinkedClub() == clubId;
+    }
+
+    function canManageClub(clubId) {
+      return isDeveloper() || managesClub(clubId);
+    }
+
+    // ── Accounts ─────────────────────────────────────────────────────
+    match /accounts/{uid} {
+      allow read: if isSignedIn();
+
+      // Signup: a user may only create THEIR OWN doc, and may only give
+      // themselves the 'developer' role if their email is whitelisted.
+      // Everyone else is forced into 'student' on creation.
+      allow create: if isSignedIn() && request.auth.uid == uid &&
+        (
+          (isDeveloper() && request.resource.data.role == 'developer') ||
+          (!isDeveloper() && request.resource.data.role == 'student')
+        );
+
+      // Update: the owner may edit their own profile fields but may NOT
+      // change their own role or linkedClubId (privilege escalation).
+      // A developer may update anyone, including role/linkedClubId
+      // (this is how coordinators/co-coordinators get assigned).
+      allow update: if isDeveloper() ||
+        (
+          isSignedIn() && request.auth.uid == uid &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.linkedClubId == resource.data.linkedClubId
+        );
+
+      allow delete: if isDeveloper();
+    }
+
+    // ── Clubs ────────────────────────────────────────────────────────
+    match /clubs/{clubId} {
+      allow read: if isSignedIn();
+      allow create: if isDeveloper();
+      allow update: if canManageClub(clubId);
+      allow delete: if isDeveloper();
+
+      match /posts/{postId} {
+        allow read: if isSignedIn();
+        allow create, update, delete: if canManageClub(clubId);
+      }
+
+      match /members/{memberId} {
+        allow read: if isSignedIn();
+        allow write: if canManageClub(clubId);
+      }
+    }
+
+    // ── Academic: Professors, Materials (PDFs), Forum ────────────────
+    // Only Developers manage the academic archive itself. Students are
+    // read-only here except for lightweight interactions (upvoting).
+    match /professors/{profId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isDeveloper();
+
+      match /materials/{materialId} {
+        allow read: if isSignedIn();
+        allow create, update, delete: if isDeveloper();
+      }
+
+      match /forumPosts/{postId} {
+        allow read: if isSignedIn();
+        allow create, delete: if isDeveloper();
+        // Any signed-in student may upvote (only the `upvotes` field can
+        // change) — everything else about a post is developer-managed.
+        allow update: if isDeveloper() ||
+          (isSignedIn() &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes']));
+      }
+    }
+
+    // ── Sophomore Profiles (mentor directory) ────────────────────────
+    // Developer-managed directory; students can only read and chat.
+    match /sophomore_profiles/{profileId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isDeveloper();
+    }
+
+    // ── Chat — chatId format is "{uid}_{profileId}" ──────────────────
+    match /chats/{chatId} {
+      match /messages/{messageId} {
+        allow read, create: if isSignedIn() && chatId.split('_')[0] == request.auth.uid;
+      }
+    }
+  }
+}
